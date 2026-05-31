@@ -314,6 +314,7 @@ export default function DriverProfileModal() {
         ref={mapRef}
         style={styles.map}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+        mapPadding={{ top: 0, right: 0, bottom: height * 0.45, left: 0 }}
         initialRegion={{
           latitude: userLocation?.latitude || 22.5726,
           longitude: userLocation?.longitude || 88.3639,

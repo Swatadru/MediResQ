@@ -542,6 +542,7 @@ export default function LiveMapScreen() {
         ref={mapRef}
         style={styles.map}
         provider={Platform.OS === "android" ? PROVIDER_GOOGLE : undefined}
+        mapPadding={{ top: 0, right: 0, bottom: height * 0.35, left: 0 }}
         showsUserLocation={true}
         showsMyLocationButton={false}
         initialRegion={{

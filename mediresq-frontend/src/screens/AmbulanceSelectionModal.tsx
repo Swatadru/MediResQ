@@ -115,6 +115,7 @@ export default function AmbulanceSelectionModal() {
         ref={mapRef}
         style={styles.map}
         provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+        mapPadding={{ top: 0, right: 0, bottom: height * 0.48, left: 0 }}
         initialRegion={{
           latitude: hospital?.latitude || 22.5726,
           longitude: hospital?.longitude || 88.3639,
