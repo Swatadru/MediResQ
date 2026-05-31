@@ -836,8 +836,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   map: {
-    width: width,
-    height: height,
+    ...StyleSheet.absoluteFillObject,
   },
   headerContainer: {
     position: "absolute",
