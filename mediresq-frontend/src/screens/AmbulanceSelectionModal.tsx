@@ -10,10 +10,10 @@ import * as Location from 'expo-location';
 const { width, height } = Dimensions.get('window');
 
 const AMBULANCE_TYPES = [
-  { id: 'BLS', name: 'Basic Life Support (BLS)', image: require('../assets/ambulances/bls.png'), desc: 'For stable patients requiring basic monitoring', basePrice: 500, perKmRate: 20 },
-  { id: 'ICU', name: 'Advanced Life Support (ICU)', image: require('../assets/ambulances/icu.png'), desc: 'Fully equipped for critical emergencies', basePrice: 1000, perKmRate: 40 },
-  { id: 'Neonatal', name: 'Neonatal Ambulance', image: require('../assets/ambulances/neonatal.png'), desc: 'Specialized for newborn transport', basePrice: 1200, perKmRate: 50 },
-  { id: 'Dead Body', name: 'Dead Body Transport', image: require('../assets/ambulances/hearse.png'), desc: 'Respectful and compliant transportation', basePrice: 800, perKmRate: 30 }
+  { id: 'BLS', name: 'Basic Life Support (BLS)', image: require('../assets/ambulances/bls.jpg'), desc: 'For stable patients requiring basic monitoring', basePrice: 500, perKmRate: 20 },
+  { id: 'ICU', name: 'Advanced Life Support (ICU)', image: require('../assets/ambulances/icu.jpg'), desc: 'Fully equipped for critical emergencies', basePrice: 1000, perKmRate: 40 },
+  { id: 'Neonatal', name: 'Neonatal Ambulance', image: require('../assets/ambulances/neonatal.jpg'), desc: 'Specialized for newborn transport', basePrice: 1200, perKmRate: 50 },
+  { id: 'Dead Body', name: 'Dead Body Transport', image: require('../assets/ambulances/hearse.jpg'), desc: 'Respectful and compliant transportation', basePrice: 800, perKmRate: 30 }
 ];
 
 export default function AmbulanceSelectionModal() {

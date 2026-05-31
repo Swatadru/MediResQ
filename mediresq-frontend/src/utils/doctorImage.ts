@@ -22,11 +22,11 @@ export const getDoctorImage = (name: string, id: string = ''): ImageSourcePropTy
 
   if (isFemale) {
     return Math.abs(hash) % 2 === 0 
-      ? require('../assets/doctors/female_1.png')
-      : require('../assets/doctors/female_2.png');
+      ? require('../assets/doctors/female_1.jpg')
+      : require('../assets/doctors/female_2.jpg');
   } else {
     return Math.abs(hash) % 2 === 0 
-      ? require('../assets/doctors/male_1.png')
-      : require('../assets/doctors/male_2.png');
+      ? require('../assets/doctors/male_1.jpg')
+      : require('../assets/doctors/male_2.jpg');
   }
 };

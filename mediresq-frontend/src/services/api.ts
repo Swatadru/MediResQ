@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Use your machine's local network IP address, not localhost (which points to the phone)
-// Important: If this IP changes, update it here!
-export const API_BASE_URL = 'http://192.168.0.101:8000/api/v1';
+// Use the environment variable for production builds (set via .env.production or EAS Secrets).
+// Falls back to the local tunnel URL for development only.
+export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || 'https://mediresq-backend-api.loca.lt/api/v1';
 
 export const fetchHospitals = async () => {
   try {

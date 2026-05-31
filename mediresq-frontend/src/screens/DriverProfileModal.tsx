@@ -77,16 +77,14 @@ const getVehicleNumber = (stateCode: string) => {
 };
 
 const getAmbulanceImage = (type: string) => {
-  switch (type) {
-    case "ICU":
-      return require("../assets/ambulances/icu_generated.png");
-    case "Neonatal":
-      return require("../assets/ambulances/neonatal_generated.png");
-    case "Dead Body":
-      return require("../assets/ambulances/hearse_generated.png");
-    case "BLS":
-    default:
-      return require("../assets/ambulances/bls_generated.png");
+  if (type?.includes('ICU')) {
+    return require("../assets/ambulances/icu_generated.jpg");
+  } else if (type?.includes('Neonatal')) {
+    return require("../assets/ambulances/neonatal_generated.jpg");
+  } else if (type?.includes('Body') || type === 'Dead Body') {
+    return require("../assets/ambulances/hearse_generated.jpg");
+  } else {
+    return require("../assets/ambulances/bls_generated.jpg");
   }
 };
 

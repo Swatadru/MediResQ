@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
-import { loginUser } from '../services/api';
+import { loginUser, API_BASE_URL } from '../services/api';
 import { useUser } from '../context/UserContext';
 
 export default function LoginScreen() {
@@ -47,6 +47,7 @@ export default function LoginScreen() {
           </View>
           <Text style={styles.title}>Welcome Back</Text>
           <Text style={styles.subtitle}>Sign in to access your dashboard</Text>
+          <Text style={{color: 'red', marginTop: 10, fontSize: 10}}>{API_BASE_URL}</Text>
         </View>
 
         <View style={styles.form}>
