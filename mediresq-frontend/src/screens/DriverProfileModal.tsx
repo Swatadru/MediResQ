@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Dimensions,
   Animated,
+  Platform,
 } from "react-native";
 import {
   SafeAreaView,
@@ -16,7 +17,7 @@ import {
 import { colors } from "../theme/colors";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useNavigation, useRoute } from "@react-navigation/native";
-import MapView, { Marker, Polyline } from "react-native-maps";
+import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from "react-native-maps";
 import * as Location from "expo-location";
 import {
   createBooking,
@@ -312,6 +313,7 @@ export default function DriverProfileModal() {
       <MapView
         ref={mapRef}
         style={styles.map}
+        provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
         initialRegion={{
           latitude: userLocation?.latitude || 22.5726,
           longitude: userLocation?.longitude || 88.3639,
