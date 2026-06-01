@@ -1,7 +1,7 @@
 import React, { useContext, useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, Easing, Dimensions, ScrollView, Linking, Platform, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import MapView, { Marker, PROVIDER_DEFAULT, Polyline } from 'react-native-maps';
+import MapView, { Marker, PROVIDER_GOOGLE, Polyline } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { io, Socket } from 'socket.io-client';
 
@@ -408,7 +408,8 @@ export default function DriverDashboardScreen({ navigation }: any) {
         <MapView 
           ref={mapRef}
           style={StyleSheet.absoluteFillObject}
-          provider={PROVIDER_DEFAULT}
+          provider={Platform.OS === 'android' ? PROVIDER_GOOGLE : undefined}
+          mapPadding={{ top: 0, right: 0, bottom: 350, left: 0 }}
           userInterfaceStyle={isDarkMode ? 'dark' : 'light'}
           showsUserLocation={true}
           showsMyLocationButton={true}

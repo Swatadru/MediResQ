@@ -1,6 +1,6 @@
 import React, { createContext, useState, useEffect, ReactNode } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loginDriver, registerDriver, API_BASE_URL } from '../services/api';
+import { loginDriver, registerDriver, updateDriverProfile } from '../services/api';
 
 interface Driver {
   id: number;
@@ -99,29 +99,16 @@ export const DriverProvider = ({ children }: { children: ReactNode }) => {
     if (!driver || !token) return;
     
     try {
-      const response = await fetch(`${API_BASE_URL}/drivers/profile`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          name: details.name,
-          phone: details.phone,
-          profile_image: details.profileImage
-        })
+      const updatedData = await updateDriverProfile({
+        name: details.name,
+        phone: details.phone,
+        profile_image: details.profileImage
       });
-      
-      if (!response.ok) {
-        throw new Error('Failed to update profile on server');
-      }
-      
-      const updatedData = await response.json();
       
       const updatedDriver = { 
         ...driver, 
         ...details,
-        profileImage: updatedData.profile_image || details.profileImage
+        profileImage: updatedData?.profile_image || details.profileImage
       };
       
       setDriver(updatedDriver);
