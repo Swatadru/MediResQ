@@ -2,16 +2,18 @@ import React, { useContext, useEffect, useState, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Animated, Easing, Dimensions, ScrollView, Linking, Platform, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import MapView, { Marker, PROVIDER_GOOGLE, Polyline } from 'react-native-maps';
+import MapViewDirections from "react-native-maps-directions";
 import * as Location from 'expo-location';
 import { io, Socket } from 'socket.io-client';
 
 import { DriverContext } from '../context/DriverContext';
 import { ThemeContext, ThemeColors } from '../context/ThemeContext';
-import { API_BASE_URL, acceptRide } from '../services/api';
+import { API_BASE_URL, acceptRide, updateRideStatus } from '../services/api';
 import SwipeButton from '../components/SwipeButton';
 
 const AmbulanceIcon = require('../../assets/map_ambulance_icon.png');
 const HospitalIcon = require('../../assets/map_hospital_icon.png');
+const PatientIcon = require('../../assets/map_patient_icon.png');
 
 const { width, height } = Dimensions.get('window');
 
@@ -31,7 +33,7 @@ export default function DriverDashboardScreen({ navigation }: any) {
   
   // States
   const [isOnline, setIsOnline] = useState(false);
-  const [currentLocation, setCurrentLocation] = useState<{lat: number, lng: number} | null>(null);
+  const [currentLocation, setCurrentLocation] = useState<{lat: number, lng: number, heading?: number} | null>(null);
   const mapRef = useRef<MapView>(null);
   
   // Real App States
@@ -44,7 +46,42 @@ export default function DriverDashboardScreen({ navigation }: any) {
   
   const [locationWatcher, setLocationWatcher] = useState<Location.LocationSubscription | null>(null);
   const [routeCoordinates, setRouteCoordinates] = useState<any[]>([]);
+  const [googleMapsFailed, setGoogleMapsFailed] = useState(false);
   const currentLocationRef = useRef<any>(null);
+
+  const fetchOSRMRoute = async (origin: any, destination: any) => {
+    try {
+      setRouteCoordinates([]);
+      const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng || origin.longitude},${origin.lat || origin.latitude};${destination.lng || destination.longitude},${destination.lat || destination.latitude}?overview=full&geometries=geojson`;
+      const response = await fetch(url, {
+        headers: { 'User-Agent': 'MediResQ/1.0 (contact@mediresq.com)' }
+      });
+      const data = await response.json();
+      if (data.routes && data.routes.length > 0) {
+        const coords = data.routes[0].geometry.coordinates.map((point: any) => ({
+          latitude: point[1],
+          longitude: point[0]
+        }));
+        
+        const destLat = destination.lat || destination.latitude;
+        const destLng = destination.lng || destination.longitude;
+        if (destLat && destLng) {
+           coords.push({ latitude: destLat, longitude: destLng });
+        }
+        
+        setRouteCoordinates(coords);
+        
+        setTimeout(() => {
+          mapRef.current?.fitToCoordinates(coords, {
+            edgePadding: { top: 100, right: 50, bottom: 350, left: 50 },
+            animated: true,
+          });
+        }, 500);
+      }
+    } catch (e) {
+      console.warn("Failed to fetch OSRM route fallback:", e);
+    }
+  };
   const isOnlineRef = useRef(isOnline);
   const activeRideRef = useRef(activeRide);
 
@@ -70,7 +107,7 @@ export default function DriverDashboardScreen({ navigation }: any) {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
         const loc = await Location.getCurrentPositionAsync({});
-        setCurrentLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude });
+        setCurrentLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude, heading: loc.coords.heading || 0 });
       }
     })();
   }, []);
@@ -122,9 +159,10 @@ export default function DriverDashboardScreen({ navigation }: any) {
       }
     });
 
-    newSocket.on('destination_changed', (data) => {
+    newSocket.on('destination_updated', (data) => {
         if (activeRideRef.current && activeRideRef.current.booking_id == data.booking_id) {
           Alert.alert("Destination Changed", "The user has updated the hospital destination.");
+          setGoogleMapsFailed(false);
           setActiveRide((prev: any) => {
             if (!prev) return prev;
             return {
@@ -134,13 +172,6 @@ export default function DriverDashboardScreen({ navigation }: any) {
               hospital_lng: data.new_hospital.longitude || data.new_hospital.location_lon
             };
           });
-          
-          if (currentLocationRef.current) {
-            fetchRoute(currentLocationRef.current, { 
-              latitude: data.new_hospital.latitude || data.new_hospital.location_lat, 
-              longitude: data.new_hospital.longitude || data.new_hospital.location_lon 
-            });
-          }
         }
     });
 
@@ -178,15 +209,12 @@ export default function DriverDashboardScreen({ navigation }: any) {
     if (!incomingRequest) return;
     try {
       await acceptRide(incomingRequest.booking_id);
+      setGoogleMapsFailed(false);
+      setRouteCoordinates([]);
       setActiveRide(incomingRequest);
       setRideStage('EN_ROUTE_PATIENT');
       setIncomingRequest(null);
       startLocationTracking(incomingRequest);
-      
-      // Fetch OSRM route to patient
-      if (currentLocation && incomingRequest.pickup_lat) {
-        fetchRoute(currentLocation, { latitude: incomingRequest.pickup_lat, longitude: incomingRequest.pickup_lng });
-      }
     } catch (e: any) {
       Alert.alert("Failed", e.message || "Could not accept ride.");
     }
@@ -199,7 +227,7 @@ export default function DriverDashboardScreen({ navigation }: any) {
     const watcher = await Location.watchPositionAsync(
       { accuracy: Location.Accuracy.High, timeInterval: 2000, distanceInterval: 10 },
       (location) => {
-        setCurrentLocation({ lat: location.coords.latitude, lng: location.coords.longitude });
+        setCurrentLocation({ lat: location.coords.latitude, lng: location.coords.longitude, heading: location.coords.heading || 0 });
         if (socket) {
           socket.emit('driver_location_update', {
             booking_id: rideInfo.booking_id,
@@ -213,73 +241,31 @@ export default function DriverDashboardScreen({ navigation }: any) {
     setLocationWatcher(watcher);
   };
 
-  const fetchRoute = async (origin: any, destination: any) => {
-    try {
-      setRouteCoordinates([]); // Clear old route before fetching new one
-      const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng || origin.longitude},${origin.lat || origin.latitude};${destination.lng || destination.longitude},${destination.lat || destination.latitude}?overview=full&geometries=geojson`;
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'MediResQ/1.0 (contact@mediresq.com)'
-        }
-      });
-      const data = await response.json();
-      if (data.routes && data.routes.length > 0) {
-        const coords = data.routes[0].geometry.coordinates.map((point: any) => ({
-          latitude: point[1],
-          longitude: point[0]
-        }));
-        
-        // Ensure the route connects exactly to the destination pin
-        const destLat = destination.lat || destination.latitude;
-        const destLng = destination.lng || destination.longitude;
-        if (destLat && destLng) {
-           coords.push({ latitude: destLat, longitude: destLng });
-        }
-        
-        setRouteCoordinates(coords);
-        
-        // Auto-frame map to show the new route
-        setTimeout(() => {
-          mapRef.current?.fitToCoordinates(coords, {
-            edgePadding: { top: 100, right: 50, bottom: 350, left: 50 },
-            animated: true,
-          });
-        }, 500);
-      }
-    } catch (e) {
-      console.warn("Failed to fetch OSRM route:", e);
-    }
-  };
 
-  const handlePatientPickedUp = () => {
-    if (socket && activeRide) {
-       socket.emit('booking_status_change', { booking_id: activeRide.booking_id, status: 'EN_ROUTE_TO_HOSPITAL' });
+
+  const handlePatientPickedUp = async () => {
+    if (activeRide) {
+       try {
+         await updateRideStatus(activeRide.booking_id, 'EN_ROUTE_TO_HOSPITAL');
+       } catch (err) {
+         console.warn("Failed to update status on server", err);
+       }
     }
     setRideStage('EN_ROUTE_HOSPITAL');
-    
-    if (currentLocation && activeRide?.hospital_lat) {
-      fetchRoute(currentLocation, { latitude: activeRide.hospital_lat, longitude: activeRide.hospital_lng });
-    } else {
-      setRouteCoordinates([]);
-    }
   };
 
-  // Automatically recalculate route if the hospital changes mid-ride
-  useEffect(() => {
-    if (rideStage === 'EN_ROUTE_HOSPITAL' && currentLocationRef.current && activeRide?.hospital_lat) {
-      fetchRoute(currentLocationRef.current, { latitude: activeRide.hospital_lat, longitude: activeRide.hospital_lng });
-    }
-  }, [activeRide?.hospital_lat, activeRide?.hospital_lng, rideStage]);
-
-  const handleHospitalReached = () => {
-    if (socket && activeRide) {
-       socket.emit('booking_status_change', { booking_id: activeRide.booking_id, status: 'COMPLETED' });
+  const handleHospitalReached = async () => {
+    if (activeRide) {
+       try {
+         await updateRideStatus(activeRide.booking_id, 'COMPLETED');
+       } catch (err) {
+         console.warn("Failed to update status on server", err);
+       }
     }
     if (locationWatcher) locationWatcher.remove();
     setLocationWatcher(null);
     setActiveRide(null);
     setRideStage(null);
-    setRouteCoordinates([]);
     if (debugState === 'STATE_C') setDebugState('STATE_A');
     Alert.alert("Ride Completed", "Earnings added to your daily total.");
   };
@@ -342,6 +328,38 @@ export default function DriverDashboardScreen({ navigation }: any) {
       }
     }
   };
+
+  // Reset route state when ride stage changes so each stage gets fresh route
+  useEffect(() => {
+    if (rideStage) {
+      setGoogleMapsFailed(false);
+      setRouteCoordinates([]);
+    }
+  }, [rideStage]);
+
+  // Auto-fetch OSRM route when Google Maps has failed and stage/ride/location changes
+  useEffect(() => {
+    if (!googleMapsFailed || !activeRide || !currentLocation) return;
+    
+    let destLat: number | null = null;
+    let destLng: number | null = null;
+
+    if (rideStage === 'EN_ROUTE_PATIENT') {
+      destLat = activeRide.pickup_lat;
+      destLng = activeRide.pickup_lng;
+    } else if (rideStage === 'EN_ROUTE_HOSPITAL') {
+      // Null-guard: if hospital coords missing, fallback to pickup + offset
+      destLat = activeRide.hospital_lat || (activeRide.pickup_lat ? activeRide.pickup_lat + 0.01 : null);
+      destLng = activeRide.hospital_lng || (activeRide.pickup_lng ? activeRide.pickup_lng + 0.01 : null);
+    }
+
+    if (destLat && destLng) {
+      fetchOSRMRoute(
+        { lat: currentLocation.lat, lng: currentLocation.lng },
+        { lat: destLat, lng: destLng }
+      );
+    }
+  }, [googleMapsFailed, rideStage, activeRide]);
 
   // Auto-center map when route coordinates change
   useEffect(() => {
@@ -423,43 +441,97 @@ export default function DriverDashboardScreen({ navigation }: any) {
           {/* We rely on showsUserLocation for the driver dot, but keep a fallback just in case */}
           <Marker 
             coordinate={{ latitude: currentLocation.lat, longitude: currentLocation.lng }} 
-            image={AmbulanceIcon}
             anchor={{x: 0.5, y: 0.5}}
-          />
+            flat={true}
+            rotation={currentLocation.heading || 0}
+          >
+            <Image source={AmbulanceIcon} style={{ width: 40, height: 40, resizeMode: 'contain' }} />
+          </Marker>
 
           {activeRide && activeRide.pickup_lat && rideStage === 'EN_ROUTE_PATIENT' && (
-            <Marker coordinate={{ latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }}>
-               <View style={[styles.markerContainer, { borderColor: '#E53E3E' }]}>
-                 <Text style={styles.markerEmoji}>👤</Text>
-               </View>
+            <Marker 
+              coordinate={{ latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }}
+              anchor={{x: 0.5, y: 0.5}}
+            >
+              <Image source={PatientIcon} style={{ width: 40, height: 40, resizeMode: 'contain' }} />
             </Marker>
           )}
 
           {activeRide && activeRide.hospital_lat && rideStage === 'EN_ROUTE_HOSPITAL' && (
             <Marker 
-              coordinate={{ latitude: activeRide.hospital_lat, longitude: activeRide.hospital_lng }}
-              image={HospitalIcon}
+              coordinate={{ 
+                latitude: activeRide.hospital_lat || (activeRide.pickup_lat + 0.01), 
+                longitude: activeRide.hospital_lng || (activeRide.pickup_lng + 0.01)
+              }}
               anchor={{x: 0.5, y: 0.5}}
+            >
+              <Image source={HospitalIcon} style={{ width: 40, height: 40, resizeMode: 'contain' }} />
+            </Marker>
+          )}
+
+          {/* Smooth Google Maps Directions Route to Patient */}
+          {rideStage === 'EN_ROUTE_PATIENT' && activeRide && currentLocation && !googleMapsFailed && (
+            <MapViewDirections
+              key={`patient-${activeRide.pickup_lat}-${activeRide.pickup_lng}`}
+              origin={{ latitude: currentLocation.lat, longitude: currentLocation.lng }}
+              destination={{ latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }}
+              apikey={process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || ""}
+              strokeWidth={5}
+              strokeColor={isDarkMode ? '#60A5FA' : '#3B82F6'}
+              optimizeWaypoints={true}
+              onReady={(result) => {
+                mapRef.current?.fitToCoordinates(result.coordinates, {
+                  edgePadding: { top: 100, right: 50, bottom: 350, left: 50 },
+                  animated: true,
+                });
+              }}
+              onError={(err) => {
+                console.warn("Google Maps Directions Error:", err);
+                setGoogleMapsFailed(true);
+                fetchOSRMRoute(
+                  { lat: currentLocation.lat, lng: currentLocation.lng },
+                  { lat: activeRide.pickup_lat, lng: activeRide.pickup_lng }
+                );
+              }}
             />
           )}
 
-          {(routeCoordinates.length > 0 || activeRide) && (
+          {/* Smooth Google Maps Directions Route to Hospital */}
+          {rideStage === 'EN_ROUTE_HOSPITAL' && activeRide && (activeRide.hospital_lat || activeRide.pickup_lat) && currentLocation && !googleMapsFailed && (
+            <MapViewDirections
+              key={`hospital-${activeRide.hospital_lat || 'fallback'}-${activeRide.hospital_lng || 'fallback'}-${rideStage}`}
+              origin={{ latitude: currentLocation.lat, longitude: currentLocation.lng }}
+              destination={{ 
+                latitude: activeRide.hospital_lat || (activeRide.pickup_lat + 0.01), 
+                longitude: activeRide.hospital_lng || (activeRide.pickup_lng + 0.01) 
+              }}
+              apikey={process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || ""}
+              strokeWidth={5}
+              strokeColor={isDarkMode ? '#60A5FA' : '#3B82F6'}
+              optimizeWaypoints={true}
+              onReady={(result) => {
+                mapRef.current?.fitToCoordinates(result.coordinates, {
+                  edgePadding: { top: 100, right: 50, bottom: 350, left: 50 },
+                  animated: true,
+                });
+              }}
+              onError={(err) => {
+                console.warn("Google Maps Directions Error:", err);
+                setGoogleMapsFailed(true);
+                fetchOSRMRoute(
+                  { lat: currentLocation.lat, lng: currentLocation.lng },
+                  { 
+                    lat: activeRide.hospital_lat || (activeRide.pickup_lat + 0.01), 
+                    lng: activeRide.hospital_lng || (activeRide.pickup_lng + 0.01) 
+                  }
+                );
+              }}
+            />
+          )}
+
+          {googleMapsFailed && routeCoordinates.length > 0 && (
             <Polyline
-              coordinates={
-                routeCoordinates.length > 0 
-                  ? routeCoordinates 
-                  : (rideStage === 'EN_ROUTE_PATIENT' && activeRide?.pickup_lat
-                      ? [
-                          { latitude: currentLocation.lat, longitude: currentLocation.lng },
-                          { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
-                        ]
-                      : rideStage === 'EN_ROUTE_HOSPITAL' && activeRide?.hospital_lat
-                        ? [
-                            { latitude: currentLocation.lat, longitude: currentLocation.lng },
-                            { latitude: activeRide.hospital_lat, longitude: activeRide.hospital_lng }
-                          ]
-                        : [])
-              }
+              coordinates={routeCoordinates}
               strokeWidth={5}
               strokeColor={colors.primary}
               lineJoin="round"

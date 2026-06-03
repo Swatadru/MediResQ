@@ -84,3 +84,13 @@ export const fetchDriverProfile = async () => {
     handleApiError(error, 'Failed to fetch profile');
   }
 };
+
+export const updateRideStatus = async (bookingId: number | string, status: string) => {
+  try {
+    const response = await apiClient.put(`/bookings/${bookingId}/status`, { status });
+    return response.data;
+  } catch (error) {
+    console.error("Could not update ride status:", error);
+    handleApiError(error, 'Update ride status failed');
+  }
+};
