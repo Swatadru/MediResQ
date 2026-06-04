@@ -1,19 +1,443 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, FlatList, ActivityIndicator, Image } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, FlatList, ActivityIndicator, Image, TextInput, Keyboard, Modal, Dimensions, Platform, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { colors } from '../theme/colors';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useUser } from '../context/UserContext';
-import { fetchTopDoctors } from '../services/api';
+import { fetchTopDoctors, searchPlaces, getPlaceDetails } from '../services/api';
+import type { PlaceSuggestion, PlaceDetails } from '../services/api';
 import { doctorsData } from '../data/doctors';
 import { getDoctorImage } from '../utils/doctorImage';
+import * as Location from 'expo-location';
+
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+// ==========================================
+// TypeScript Interfaces
+// ==========================================
+
+interface LatLng {
+  latitude: number;
+  longitude: number;
+}
+
+interface LocationSelection {
+  placeId: string;
+  name: string;
+  address: string;
+  coords: LatLng;
+}
+
+interface DoctorItem {
+  id: string | number;
+  name: string;
+  specialization: string;
+  rating?: number;
+  hospital?: string;
+}
+
+// ==========================================
+// LocationPickerSheet Component
+// ==========================================
+
+interface LocationPickerSheetProps {
+  visible: boolean;
+  onClose: () => void;
+  onConfirm: (pickup: LocationSelection, dropoff: LocationSelection) => void;
+  userGpsCoords: LatLng | null;
+}
+
+function LocationPickerSheet({ visible, onClose, onConfirm, userGpsCoords }: LocationPickerSheetProps) {
+  // Pickup state
+  const [pickupText, setPickupText] = useState('');
+  const [pickupSelection, setPickupSelection] = useState<LocationSelection | null>(null);
+  const [pickupSuggestions, setPickupSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [showPickupSuggestions, setShowPickupSuggestions] = useState(false);
+  const [pickupLoading, setPickupLoading] = useState(false);
+
+  // Dropoff state
+  const [dropoffText, setDropoffText] = useState('');
+  const [dropoffSelection, setDropoffSelection] = useState<LocationSelection | null>(null);
+  const [dropoffSuggestions, setDropoffSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [showDropoffSuggestions, setShowDropoffSuggestions] = useState(false);
+  const [dropoffLoading, setDropoffLoading] = useState(false);
+
+  const [activeField, setActiveField] = useState<'pickup' | 'dropoff' | null>(null);
+  const pickupSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dropoffSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Reset state when modal opens
+  useEffect(() => {
+    if (visible) {
+      setPickupText('');
+      setPickupSelection(null);
+      setPickupSuggestions([]);
+      setShowPickupSuggestions(false);
+      setDropoffText('');
+      setDropoffSelection(null);
+      setDropoffSuggestions([]);
+      setShowDropoffSuggestions(false);
+      setActiveField(null);
+    }
+  }, [visible]);
+
+  // Debounced pickup search via backend Google Places proxy
+  const searchPickupLocation = useCallback((text: string) => {
+    if (pickupSearchTimer.current) clearTimeout(pickupSearchTimer.current);
+    if (!text || text.length < 3) {
+      setPickupSuggestions([]);
+      setShowPickupSuggestions(false);
+      return;
+    }
+    pickupSearchTimer.current = setTimeout(async () => {
+      try {
+        setPickupLoading(true);
+        const lat = userGpsCoords?.latitude ?? 22.5726;
+        const lng = userGpsCoords?.longitude ?? 88.3639;
+        const results = await searchPlaces(text, lat, lng);
+        setPickupSuggestions(results);
+        setShowPickupSuggestions(results.length > 0);
+      } catch (e) {
+        console.warn('Pickup search error:', e);
+      } finally {
+        setPickupLoading(false);
+      }
+    }, 400);
+  }, [userGpsCoords]);
+
+  // Debounced dropoff search (hospital-only) via backend Google Places proxy
+  const searchDropoffLocation = useCallback((text: string) => {
+    if (dropoffSearchTimer.current) clearTimeout(dropoffSearchTimer.current);
+    if (!text || text.length < 3) {
+      setDropoffSuggestions([]);
+      setShowDropoffSuggestions(false);
+      return;
+    }
+    dropoffSearchTimer.current = setTimeout(async () => {
+      try {
+        setDropoffLoading(true);
+        const lat = userGpsCoords?.latitude ?? 22.5726;
+        const lng = userGpsCoords?.longitude ?? 88.3639;
+        const results = await searchPlaces(text, lat, lng, 'hospital');
+        setDropoffSuggestions(results);
+        setShowDropoffSuggestions(results.length > 0);
+      } catch (e) {
+        console.warn('Dropoff search error:', e);
+      } finally {
+        setDropoffLoading(false);
+      }
+    }, 400);
+  }, [userGpsCoords]);
+
+  // Use current GPS location for pickup
+  const handleUseCurrentLocation = async () => {
+    try {
+      setPickupLoading(true);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setPickupText('Location permission denied');
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
+      const coords: LatLng = { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+
+      // Reverse geocode to get address
+      let addressText = 'Current Location';
+      try {
+        const geocode = await Location.reverseGeocodeAsync(coords);
+        if (geocode && geocode.length > 0) {
+          const addr = geocode[0];
+          const parts = [addr.name, addr.street, addr.city].filter(Boolean);
+          addressText = parts.join(', ') || 'Current Location';
+        }
+      } catch {
+        // Keep default
+      }
+
+      setPickupText(addressText);
+      setPickupSelection({
+        placeId: 'current_location',
+        name: addressText,
+        address: addressText,
+        coords,
+      });
+      setShowPickupSuggestions(false);
+    } catch (e) {
+      console.warn('Location error:', e);
+      setPickupText('Could not get location');
+    } finally {
+      setPickupLoading(false);
+    }
+  };
+
+  // Select a pickup suggestion → resolve to coordinates
+  const handleSelectPickup = async (item: PlaceSuggestion) => {
+    setPickupText(item.name);
+    setShowPickupSuggestions(false);
+    Keyboard.dismiss();
+
+    // If coordinates are embedded (Nominatim fallback), use directly
+    if (item.latitude != null && item.longitude != null) {
+      setPickupSelection({
+        placeId: item.placeId,
+        name: item.name,
+        address: item.address,
+        coords: { latitude: item.latitude, longitude: item.longitude },
+      });
+      return;
+    }
+
+    // Otherwise resolve coordinates via Place Details (Google Places)
+    const details = await getPlaceDetails(item.placeId);
+    if (details) {
+      setPickupSelection({
+        placeId: details.placeId,
+        name: details.name,
+        address: details.address,
+        coords: { latitude: details.latitude, longitude: details.longitude },
+      });
+    }
+  };
+
+  // Select a dropoff suggestion → resolve to coordinates
+  const handleSelectDropoff = async (item: PlaceSuggestion) => {
+    setDropoffText(item.name);
+    setShowDropoffSuggestions(false);
+    Keyboard.dismiss();
+
+    // If coordinates are embedded (Nominatim fallback), use directly
+    if (item.latitude != null && item.longitude != null) {
+      setDropoffSelection({
+        placeId: item.placeId,
+        name: item.name,
+        address: item.address,
+        coords: { latitude: item.latitude, longitude: item.longitude },
+      });
+      return;
+    }
+
+    // Otherwise resolve coordinates via Place Details (Google Places)
+    const details = await getPlaceDetails(item.placeId);
+    if (details) {
+      setDropoffSelection({
+        placeId: details.placeId,
+        name: details.name,
+        address: details.address,
+        coords: { latitude: details.latitude, longitude: details.longitude },
+      });
+    }
+  };
+
+  const canConfirm = pickupSelection !== null && dropoffSelection !== null;
+
+  const handleConfirmPress = () => {
+    if (pickupSelection && dropoffSelection) {
+      onConfirm(pickupSelection, dropoffSelection);
+    }
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={sheetStyles.container}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          {/* Header */}
+          <View style={sheetStyles.header}>
+            <TouchableOpacity onPress={onClose} style={sheetStyles.closeBtn}>
+              <Ionicons name="close" size={26} color={colors.text} />
+            </TouchableOpacity>
+            <Text style={sheetStyles.headerTitle}>Set Locations</Text>
+            <View style={{ width: 40 }} />
+          </View>
+
+          <ScrollView
+            style={sheetStyles.scrollBody}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Pickup Section */}
+            <View style={sheetStyles.fieldSection}>
+              <View style={sheetStyles.fieldLabelRow}>
+                <View style={sheetStyles.dotGreen} />
+                <Text style={sheetStyles.fieldLabel}>Pickup Location</Text>
+              </View>
+              <View style={sheetStyles.inputRow}>
+                <TextInput
+                  style={sheetStyles.input}
+                  placeholder="Search pickup location..."
+                  placeholderTextColor={colors.textMuted}
+                  value={pickupText}
+                  onChangeText={(text) => {
+                    setPickupText(text);
+                    setPickupSelection(null);
+                    setActiveField('pickup');
+                    searchPickupLocation(text);
+                  }}
+                  onFocus={() => setActiveField('pickup')}
+                />
+                <TouchableOpacity
+                  style={sheetStyles.locateBtn}
+                  onPress={handleUseCurrentLocation}
+                  activeOpacity={0.7}
+                >
+                  {pickupLoading ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Ionicons name="locate" size={20} color={colors.primary} />
+                  )}
+                </TouchableOpacity>
+              </View>
+              {pickupSelection && (
+                <View style={sheetStyles.selectedBadge}>
+                  <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                  <Text style={sheetStyles.selectedText} numberOfLines={1}>{pickupSelection.name}</Text>
+                </View>
+              )}
+            </View>
+
+            {/* Pickup Suggestions */}
+            {showPickupSuggestions && activeField === 'pickup' && pickupSuggestions.length > 0 && (
+              <View style={sheetStyles.suggestionsBox}>
+                {pickupSuggestions.map((item) => (
+                  <TouchableOpacity
+                    key={item.placeId}
+                    style={sheetStyles.suggestionRow}
+                    onPress={() => handleSelectPickup(item)}
+                  >
+                    <Ionicons name="location-outline" size={18} color={colors.textMuted} style={{ marginRight: 12 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={sheetStyles.suggestionName} numberOfLines={1}>{item.name}</Text>
+                      <Text style={sheetStyles.suggestionAddr} numberOfLines={1}>{item.address}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* Connector Line */}
+            <View style={sheetStyles.connectorLine}>
+              <View style={sheetStyles.connectorDash} />
+            </View>
+
+            {/* Dropoff Section */}
+            <View style={sheetStyles.fieldSection}>
+              <View style={sheetStyles.fieldLabelRow}>
+                <View style={sheetStyles.dotRed} />
+                <Text style={sheetStyles.fieldLabel}>Drop-off Hospital</Text>
+              </View>
+              <View style={sheetStyles.inputRow}>
+                <TextInput
+                  style={sheetStyles.input}
+                  placeholder="Search hospitals near you..."
+                  placeholderTextColor={colors.textMuted}
+                  value={dropoffText}
+                  onChangeText={(text) => {
+                    setDropoffText(text);
+                    setDropoffSelection(null);
+                    setActiveField('dropoff');
+                    searchDropoffLocation(text);
+                  }}
+                  onFocus={() => setActiveField('dropoff')}
+                />
+                {dropoffLoading && (
+                  <ActivityIndicator size="small" color={colors.primary} style={{ marginRight: 8 }} />
+                )}
+                {dropoffSelection && (
+                  <Ionicons name="checkmark-circle" size={20} color={colors.success} style={{ marginRight: 8 }} />
+                )}
+              </View>
+              {dropoffSelection && (
+                <View style={sheetStyles.selectedBadge}>
+                  <Ionicons name="medical" size={14} color={colors.danger} />
+                  <Text style={sheetStyles.selectedText} numberOfLines={1}>{dropoffSelection.name}</Text>
+                </View>
+              )}
+            </View>
+
+            {/* Dropoff Suggestions */}
+            {showDropoffSuggestions && activeField === 'dropoff' && dropoffSuggestions.length > 0 && (
+              <View style={sheetStyles.suggestionsBox}>
+                {dropoffSuggestions.map((item) => (
+                  <TouchableOpacity
+                    key={item.placeId}
+                    style={sheetStyles.suggestionRow}
+                    onPress={() => handleSelectDropoff(item)}
+                  >
+                    <Ionicons name="business-outline" size={18} color={colors.primary} style={{ marginRight: 12 }} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={sheetStyles.suggestionName} numberOfLines={1}>{item.name}</Text>
+                      <Text style={sheetStyles.suggestionAddr} numberOfLines={1}>{item.address}</Text>
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            {/* Spacer for keyboard */}
+            <View style={{ height: 100 }} />
+          </ScrollView>
+
+          {/* Confirm Button */}
+          <View style={sheetStyles.footer}>
+            <TouchableOpacity
+              style={[sheetStyles.confirmBtn, !canConfirm && sheetStyles.confirmBtnDisabled]}
+              disabled={!canConfirm}
+              onPress={handleConfirmPress}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="medical" size={20} color={colors.surface} style={{ marginRight: 8 }} />
+              <Text style={sheetStyles.confirmBtnText}>
+                {canConfirm ? 'Confirm & Proceed' : 'Select Both Locations'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+// ==========================================
+// HomeScreen Component
+// ==========================================
 
 export default function HomeScreen() {
   const navigation = useNavigation<any>();
   const { profile, activeEmergency, upcomingAppointments } = useUser();
-  const [topDoctors, setTopDoctors] = useState<any[]>([]);
+  const [topDoctors, setTopDoctors] = useState<DoctorItem[]>([]);
   const [loadingDoctors, setLoadingDoctors] = useState(true);
+
+  // Location sheet visibility
+  const [showLocationSheet, setShowLocationSheet] = useState(false);
+
+  // User's GPS coordinates (fetched once on mount for biasing)
+  const [userGpsCoords, setUserGpsCoords] = useState<LatLng | null>(null);
+
+  // Fetch user GPS on mount for SOS fallback and search biasing
+  useEffect(() => {
+    (async () => {
+      try {
+        const { status } = await Location.requestForegroundPermissionsAsync();
+        if (status === 'granted') {
+          const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          setUserGpsCoords({
+            latitude: loc.coords.latitude,
+            longitude: loc.coords.longitude,
+          });
+        }
+      } catch (e) {
+        console.warn('GPS fetch on mount failed:', e);
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     const loadTopDoctors = async () => {
@@ -42,6 +466,20 @@ export default function HomeScreen() {
     loadTopDoctors();
   }, []);
 
+  // Called when user confirms both locations in the sheet
+  const handleLocationConfirm = (pickup: LocationSelection, dropoff: LocationSelection) => {
+    setShowLocationSheet(false);
+    navigation.navigate('Triage', {
+      pickupLocation: pickup.coords,
+      dropoffHospital: {
+        id: dropoff.placeId,
+        name: dropoff.name,
+        latitude: dropoff.coords.latitude,
+        longitude: dropoff.coords.longitude,
+      },
+    });
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scrollContent}>
@@ -65,7 +503,10 @@ export default function HomeScreen() {
         <View style={styles.sosContainer}>
           <TouchableOpacity
             style={styles.sosOuterCircle}
-            onPress={() => navigation.navigate('Triage')}
+            onPress={() => navigation.navigate('Triage', {
+              pickupLocation: userGpsCoords,
+              dropoffHospital: null,
+            })}
             activeOpacity={0.7}
           >
             <View style={styles.sosInnerCircle}>
@@ -82,7 +523,7 @@ export default function HomeScreen() {
           <View style={styles.actionGrid}>
             <TouchableOpacity
               style={styles.actionCard}
-              onPress={() => navigation.navigate('AmbulanceSelectionModal')}
+              onPress={() => setShowLocationSheet(true)}
             >
               <View style={[styles.iconBox, { backgroundColor: colors.dangerLight }]}>
                 <Ionicons name="medical" size={28} color={colors.danger} />
@@ -179,7 +620,7 @@ export default function HomeScreen() {
                 >
                   <View style={styles.premiumImageContainer}>
                     <Image
-                      source={getDoctorImage(item.name, item.id)}
+                      source={getDoctorImage(item.name, String(item.id))}
                       style={styles.premiumAvatar}
                     />
                     <View style={styles.premiumRatingBadge}>
@@ -245,9 +686,21 @@ export default function HomeScreen() {
 
       </ScrollView>
 
+      {/* Location Picker Bottom Sheet Modal */}
+      <LocationPickerSheet
+        visible={showLocationSheet}
+        onClose={() => setShowLocationSheet(false)}
+        onConfirm={handleLocationConfirm}
+        userGpsCoords={userGpsCoords}
+      />
+
     </SafeAreaView>
   );
 }
+
+// ==========================================
+// HomeScreen Styles
+// ==========================================
 
 const styles = StyleSheet.create({
   container: {
@@ -612,5 +1065,186 @@ const styles = StyleSheet.create({
     color: colors.surface,
     fontSize: 12,
     fontWeight: 'bold',
-  }
+  },
+});
+
+// ==========================================
+// LocationPickerSheet Styles
+// ==========================================
+
+const sheetStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  closeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.background,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: colors.text,
+  },
+  scrollBody: {
+    flex: 1,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+  },
+  fieldSection: {
+    marginBottom: 8,
+  },
+  fieldLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  fieldLabel: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.text,
+    marginLeft: 10,
+  },
+  dotGreen: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: colors.success,
+    borderWidth: 3,
+    borderColor: '#E8F5E9',
+  },
+  dotRed: {
+    width: 14,
+    height: 14,
+    borderRadius: 4,
+    backgroundColor: colors.danger,
+    borderWidth: 3,
+    borderColor: colors.dangerLight,
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    paddingHorizontal: 14,
+    height: 52,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 2,
+  },
+  input: {
+    flex: 1,
+    fontSize: 15,
+    color: colors.text,
+    fontWeight: '500',
+  },
+  locateBtn: {
+    padding: 6,
+    marginLeft: 4,
+  },
+  selectedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#E8F5E9',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginTop: 8,
+  },
+  selectedText: {
+    fontSize: 13,
+    color: colors.text,
+    fontWeight: '600',
+    marginLeft: 6,
+    flex: 1,
+  },
+  connectorLine: {
+    alignItems: 'center',
+    paddingVertical: 2,
+    marginLeft: 6,
+  },
+  connectorDash: {
+    width: 2,
+    height: 28,
+    backgroundColor: colors.border,
+  },
+  suggestionsBox: {
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: 8,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  suggestionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  suggestionName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: colors.text,
+  },
+  suggestionAddr: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 2,
+  },
+  footer: {
+    padding: 20,
+    paddingBottom: 30,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  confirmBtn: {
+    backgroundColor: colors.danger,
+    height: 56,
+    borderRadius: 14,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: colors.danger,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  confirmBtnDisabled: {
+    backgroundColor: colors.border,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  confirmBtnText: {
+    color: colors.surface,
+    fontSize: 17,
+    fontWeight: 'bold',
+  },
 });

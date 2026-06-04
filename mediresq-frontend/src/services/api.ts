@@ -165,3 +165,71 @@ export const createPaymentIntent = async (bookingId: number | string, distanceKm
     handleApiError(error, 'Payment intent creation failed');
   }
 };
+
+export const retryBooking = async (bookingId: number | string, extraData?: Record<string, unknown>) => {
+  try {
+    const response = await apiClient.post(`/bookings/${bookingId}/retry`, extraData || {});
+    return response.data;
+  } catch (error) {
+    console.error("Could not retry booking:", error);
+    handleApiError(error, 'Retry booking failed');
+  }
+};
+
+// ==========================================
+// Google Places API (Proxied via Backend)
+// ==========================================
+
+export interface PlaceSuggestion {
+  placeId: string;
+  name: string;
+  address: string;
+  latitude?: number;  // Embedded by Nominatim fallback (skips details call)
+  longitude?: number; // Embedded by Nominatim fallback (skips details call)
+}
+
+export interface PlaceDetails {
+  placeId: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
+export const searchPlaces = async (
+  input: string,
+  lat: number,
+  lng: number,
+  type?: string
+): Promise<PlaceSuggestion[]> => {
+  try {
+    const params: Record<string, string> = {
+      input,
+      lat: String(lat),
+      lng: String(lng),
+    };
+    if (type) {
+      params.type = type;
+    }
+    const response = await apiClient.get('/places/autocomplete', { params });
+    return response.data as PlaceSuggestion[];
+  } catch (error) {
+    console.error("Places autocomplete error:", error);
+    return [];
+  }
+};
+
+export const getPlaceDetails = async (
+  placeId: string
+): Promise<PlaceDetails | null> => {
+  try {
+    const response = await apiClient.get('/places/details', {
+      params: { placeId },
+    });
+    return response.data as PlaceDetails;
+  } catch (error) {
+    console.error("Place details error:", error);
+    return null;
+  }
+};
+
